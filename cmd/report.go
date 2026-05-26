@@ -15,12 +15,13 @@ func runReport(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	common := bindCommonFlags(fs)
 	last := fs.Bool("last", false, "use the most-recently-modified session")
+	current := fs.Bool("current", false, "use the live session hosting this process (COPILOT_AGENT_SESSION_ID)")
 	out := fs.String("out", "", "write HTML to file (default: stdout)")
 	fs.StringVar(out, "o", "", "alias for --out")
 	verbose := fs.Bool("verbose", false, "open all <details> sections in the report by default")
 	fs.BoolVar(verbose, "v", false, "alias for --verbose")
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, `Usage: gh-copilot-verify report [flags] [session-id|--last]
+		fmt.Fprintln(stderr, `Usage: gh-copilot-verify report [flags] [session-id|--last|--current]
 
 Generate a self-contained HTML report of all test runs in a session.
 
@@ -31,7 +32,7 @@ Flags:`)
 		return err
 	}
 
-	id, err := pickSessionArg(fs.Args(), *last)
+	id, err := pickSessionArg(fs.Args(), *last, *current)
 	if err != nil {
 		return err
 	}

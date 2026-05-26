@@ -41,6 +41,7 @@ Flags:`)
 			SizeBytes:    s.SizeBytes,
 			FirstPrompt:  s.FirstPrompt,
 			ToolCount:    s.ToolCount,
+			Active:       s.Active,
 		})
 	}
 

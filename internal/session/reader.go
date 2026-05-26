@@ -18,9 +18,13 @@ import (
 
 const (
 	jsonlExtension       = ".jsonl"
+	activeEventsFileName = "events.jsonl"
+	activeLockPrefix     = "inuse."
+	activeLockSuffix     = ".lock"
 	maxJSONLTokenSize    = 16 * 1024 * 1024
 	initialJSONLScanSize = 64 * 1024
 	firstPromptMaxRunes  = 120
+	currentSessionEnv    = "COPILOT_AGENT_SESSION_ID"
 )
 
 // DefaultSessionDir returns the default Copilot CLI session-state directory.
@@ -44,25 +48,36 @@ func DefaultSessionDir() (string, error) {
 	return filepath.Join(home, ".copilot", "session-state"), nil
 }
 
+// CurrentSessionID returns the session id of the live Copilot CLI session
+// hosting the current process, as set in the COPILOT_AGENT_SESSION_ID
+// environment variable, or an empty string when the variable is unset.
+func CurrentSessionID() string {
+	return os.Getenv(currentSessionEnv)
+}
+
 // SessionSummary is a lightweight overview used by gh copilot-verify list.
 type SessionSummary struct {
-	// SessionID is the session file basename without the .jsonl extension.
+	// SessionID is the session basename (no .jsonl extension).
 	SessionID string
-	// FilePath is the path to the session JSONL file.
+	// FilePath is the path to the events JSONL file that LoadSession reads.
 	FilePath string
 	// StartTime is the session.start start time, when present.
 	StartTime time.Time
-	// LastModified is the file modification time.
+	// LastModified is the events file modification time.
 	LastModified time.Time
-	// SizeBytes is the file size in bytes.
+	// SizeBytes is the events file size in bytes.
 	SizeBytes int64
 	// FirstPrompt is the first user.message content truncated to about 120 characters.
 	FirstPrompt string
-	// ToolCount is the number of tool.execution_start events in the file.
+	// ToolCount is the number of tool.execution_start events.
 	ToolCount int
+	// Active is true when an inuse.<pid>.lock file is present alongside events,
+	// indicating Copilot CLI currently owns this session.
+	Active bool
 }
 
-// ListSessions enumerates all *.jsonl files in dir.
+// ListSessions enumerates all archived (*.jsonl) and active (<uuid>/events.jsonl)
+// sessions in dir.
 //
 // If dir is empty, ListSessions uses DefaultSessionDir. Results are sorted by
 // most-recently-modified first. A limit less than or equal to zero means no
@@ -80,24 +95,10 @@ func ListSessions(dir string, limit int) ([]SessionSummary, error) {
 
 	summaries := make([]SessionSummary, 0, len(entries))
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), jsonlExtension) {
+		summary, ok := summaryForEntry(resolvedDir, entry)
+		if !ok {
 			continue
 		}
-
-		path := filepath.Join(resolvedDir, entry.Name())
-		info, err := entry.Info()
-		if err != nil {
-			return nil, err
-		}
-
-		summary := SessionSummary{
-			SessionID:    strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())),
-			FilePath:     path,
-			LastModified: info.ModTime(),
-			SizeBytes:    info.Size(),
-		}
-
-		populateSummaryFromFile(path, &summary)
 		summaries = append(summaries, summary)
 	}
 
@@ -114,6 +115,68 @@ func ListSessions(dir string, limit int) ([]SessionSummary, error) {
 	}
 
 	return summaries, nil
+}
+
+// summaryForEntry builds a SessionSummary for an archived or active session
+// entry, returning ok=false for anything else (other files, hidden, etc.).
+func summaryForEntry(parentDir string, entry os.DirEntry) (SessionSummary, bool) {
+	if entry.IsDir() {
+		return summaryForDirEntry(parentDir, entry)
+	}
+
+	if !strings.EqualFold(filepath.Ext(entry.Name()), jsonlExtension) {
+		return SessionSummary{}, false
+	}
+
+	path := filepath.Join(parentDir, entry.Name())
+	info, err := entry.Info()
+	if err != nil {
+		return SessionSummary{}, false
+	}
+
+	summary := SessionSummary{
+		SessionID:    strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name())),
+		FilePath:     path,
+		LastModified: info.ModTime(),
+		SizeBytes:    info.Size(),
+	}
+	populateSummaryFromFile(path, &summary)
+	return summary, true
+}
+
+func summaryForDirEntry(parentDir string, entry os.DirEntry) (SessionSummary, bool) {
+	dirPath := filepath.Join(parentDir, entry.Name())
+	eventsPath := filepath.Join(dirPath, activeEventsFileName)
+	info, err := os.Stat(eventsPath)
+	if err != nil || info.IsDir() {
+		return SessionSummary{}, false
+	}
+
+	summary := SessionSummary{
+		SessionID:    entry.Name(),
+		FilePath:     eventsPath,
+		LastModified: info.ModTime(),
+		SizeBytes:    info.Size(),
+		Active:       hasActiveLock(dirPath),
+	}
+	populateSummaryFromFile(eventsPath, &summary)
+	return summary, true
+}
+
+// hasActiveLock reports whether the given session directory contains an
+// inuse.<pid>.lock file, which Copilot CLI writes while the session is live.
+func hasActiveLock(dirPath string) bool {
+	entries, err := os.ReadDir(dirPath)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, activeLockPrefix) && strings.HasSuffix(name, activeLockSuffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // LoadSession parses a single .jsonl file at path into a model.Session.
@@ -134,7 +197,7 @@ func LoadSession(path string) (*model.Session, error) {
 
 	session := &model.Session{
 		Meta: model.SessionMeta{
-			SessionID: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
+			SessionID: sessionIDFromPath(path),
 			FilePath:  absolutePath,
 		},
 	}
@@ -186,7 +249,9 @@ func LoadSession(path string) (*model.Session, error) {
 	return session, nil
 }
 
-// ResolveSession picks a session by id-prefix, full path, or the special token last.
+// ResolveSession picks a session by id-prefix, full path, or one of the special
+// tokens "last" (most-recently-modified) or "current" (the live session whose
+// id is set in COPILOT_AGENT_SESSION_ID).
 func ResolveSession(dir, idOrPath string) (string, error) {
 	if idOrPath == "" {
 		return "", errors.New("session id or path is required")
@@ -217,6 +282,10 @@ func ResolveSession(dir, idOrPath string) (string, error) {
 		}
 
 		return summaries[0].FilePath, nil
+	}
+
+	if idOrPath == "current" {
+		return resolveCurrentSession(dir)
 	}
 
 	summaries, err := ListSessions(dir, 0)
@@ -252,6 +321,35 @@ func ResolveSession(dir, idOrPath string) (string, error) {
 	}
 
 	return "", fmt.Errorf("no session matches %q", idOrPath)
+}
+
+// resolveCurrentSession returns the events.jsonl path for the live Copilot CLI
+// session identified by COPILOT_AGENT_SESSION_ID.
+func resolveCurrentSession(dir string) (string, error) {
+	id := CurrentSessionID()
+	if id == "" {
+		return "", errors.New("not running inside a Copilot CLI session (COPILOT_AGENT_SESSION_ID is unset)")
+	}
+
+	resolvedDir, err := resolveSessionDir(dir)
+	if err != nil {
+		return "", err
+	}
+
+	// Active sessions live in <dir>/<uuid>/events.jsonl.
+	activeEvents := filepath.Join(resolvedDir, id, activeEventsFileName)
+	if fileExists(activeEvents) {
+		return activeEvents, nil
+	}
+
+	// Fall back to an archived <uuid>.jsonl when Copilot CLI has already
+	// flushed and consolidated the session.
+	archived := filepath.Join(resolvedDir, id+jsonlExtension)
+	if fileExists(archived) {
+		return archived, nil
+	}
+
+	return "", fmt.Errorf("current session %s has no events on disk yet at %s", id, activeEvents)
 }
 
 func resolveSessionDir(dir string) (string, error) {
@@ -318,10 +416,18 @@ func applySessionStart(session *model.Session, raw json.RawMessage) {
 		return
 	}
 
-	session.Meta.SessionID = data.SessionID
-	session.Meta.Producer = data.Producer
-	session.Meta.CopilotVersion = data.CopilotVersion
-	session.Meta.StartTime = data.StartTime
+	if data.SessionID != "" {
+		session.Meta.SessionID = data.SessionID
+	}
+	if data.Producer != "" {
+		session.Meta.Producer = data.Producer
+	}
+	if data.CopilotVersion != "" {
+		session.Meta.CopilotVersion = data.CopilotVersion
+	}
+	if !data.StartTime.IsZero() {
+		session.Meta.StartTime = data.StartTime
+	}
 }
 
 func applyUserMessage(session *model.Session, raw json.RawMessage) {
@@ -399,6 +505,16 @@ func truncateRunes(value string, maxRunes int) string {
 	}
 
 	return string(runes[:maxRunes])
+}
+
+// sessionIDFromPath derives the session id from either an archived
+// <uuid>.jsonl path or an active <uuid>/events.jsonl path.
+func sessionIDFromPath(path string) string {
+	base := filepath.Base(path)
+	if strings.EqualFold(base, activeEventsFileName) {
+		return filepath.Base(filepath.Dir(path))
+	}
+	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
 func isJSONLPath(path string) bool {

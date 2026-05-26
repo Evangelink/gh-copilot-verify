@@ -139,6 +139,7 @@ func isShellTool(toolName string) bool {
 }
 
 func detectRunner(command string) (string, bool) {
+	command = stripInterpreterBodies(command)
 	switch {
 	case reDotnetTest.MatchString(command):
 		return "dotnet test", true
@@ -205,6 +206,117 @@ func detectRunner(command string) (string, bool) {
 
 func unknownCounts() parsedCounts {
 	return parsedCounts{passed: -1, failed: -1, skipped: -1, total: -1}
+}
+
+// stripInterpreterBodies removes the inline body of a few common interpreter
+// invocations so that runner-detection regexes only see the shell command
+// verbs, not arbitrary script source code that happens to mention a runner
+// name (e.g. a Python script containing the literal "dotnet test").
+//
+// Currently handles:
+//   - PowerShell here-strings: @'...'@ and @"..."@
+//   - Bash here-docs:           <<EOF ... EOF and <<'EOF' ... EOF
+//   - Inline -c/-e bodies for python, python3, node, ruby, perl, bash, sh
+func stripInterpreterBodies(command string) string {
+	command = stripPowerShellHereStrings(command)
+	command = stripBashHereDocs(command)
+	command = stripInterpreterInlineBodies(command)
+	return command
+}
+
+var (
+	rePowerShellSQHereString = regexp.MustCompile(`(?s)@'.*?'@`)
+	rePowerShellDQHereString = regexp.MustCompile(`(?s)@".*?"@`)
+	// Detects the start of a bash here-doc: <<['"]?DELIM['"]?
+	// (the closing delimiter is matched manually since RE2 lacks backreferences).
+	reBashHereDocStart = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
+	// Inline interpreter bodies: capture the quoted body following -c/-e.
+	reInterpreterInline = regexp.MustCompile(`(?i)\b(?:python(?:3)?(?:\.exe)?|node(?:\.exe)?|ruby(?:\.exe)?|perl(?:\.exe)?|bash|sh|pwsh|powershell)\s+-(?:c|e|Command|EncodedCommand)\s+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`)
+)
+
+func stripPowerShellHereStrings(s string) string {
+	s = rePowerShellSQHereString.ReplaceAllString(s, " ")
+	s = rePowerShellDQHereString.ReplaceAllString(s, " ")
+	return s
+}
+
+func stripBashHereDocs(s string) string {
+	var b strings.Builder
+	i := 0
+	for i < len(s) {
+		loc := reBashHereDocStart.FindStringSubmatchIndex(s[i:])
+		if loc == nil {
+			b.WriteString(s[i:])
+			break
+		}
+		start, end := loc[0]+i, loc[1]+i
+		delim := s[loc[2]+i : loc[3]+i]
+		b.WriteString(s[i:start])
+		b.WriteByte(' ')
+		// Skip past the rest of the opening line.
+		newline := strings.IndexByte(s[end:], '\n')
+		if newline < 0 {
+			i = len(s)
+			continue
+		}
+		bodyStart := end + newline + 1
+		// Look for a line that, after optional leading whitespace, is exactly the delimiter.
+		closeIdx := findHereDocClose(s, bodyStart, delim)
+		if closeIdx < 0 {
+			i = len(s)
+			continue
+		}
+		i = closeIdx + len(delim)
+	}
+	return b.String()
+}
+
+func findHereDocClose(s string, from int, delim string) int {
+	scan := from
+	for scan < len(s) {
+		lineEnd := strings.IndexByte(s[scan:], '\n')
+		var line string
+		if lineEnd < 0 {
+			line = s[scan:]
+		} else {
+			line = s[scan : scan+lineEnd]
+		}
+		trimmed := strings.TrimLeft(line, " \t")
+		if trimmed == delim || strings.HasPrefix(trimmed, delim+" ") || strings.HasPrefix(trimmed, delim+"\t") || strings.HasPrefix(trimmed, delim+"\r") {
+			// Return the index where the delimiter begins.
+			return scan + (len(line) - len(trimmed))
+		}
+		if lineEnd < 0 {
+			return -1
+		}
+		scan += lineEnd + 1
+	}
+	return -1
+}
+
+func stripInterpreterInlineBodies(s string) string {
+	return reInterpreterInline.ReplaceAllStringFunc(s, func(match string) string {
+		// Replace only the body (everything after the first whitespace following -c/-e)
+		// with the verb portion plus an empty quoted body so the verb stays visible
+		// but its contents disappear.
+		idx := strings.Index(strings.ToLower(match), " -")
+		if idx < 0 {
+			return match
+		}
+		// Find the quote start after -c/-e.
+		quoteIdx := -1
+		for i := idx + 1; i < len(match); i++ {
+			c := match[i]
+			if c == '"' || c == '\'' {
+				quoteIdx = i
+				break
+			}
+		}
+		if quoteIdx < 0 {
+			return match
+		}
+		return match[:quoteIdx] + `""`
+	})
 }
 
 func parseCounts(runner string, output string) parsedCounts {

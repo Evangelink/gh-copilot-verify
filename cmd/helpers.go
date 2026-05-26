@@ -11,17 +11,35 @@ import (
 	"github.com/Evangelink/gh-copilot-verify/internal/session"
 )
 
-// pickSessionArg returns either "last" (when --last is set) or the first positional
-// argument, or an error explaining usage.
-func pickSessionArg(positional []string, last bool) (string, error) {
+// pickSessionArg returns one of the special tokens "last"/"current" (when the
+// matching flag is set) or the first positional argument, or an error
+// explaining usage.
+func pickSessionArg(positional []string, last, current bool) (string, error) {
+	flagsSet := 0
+	if last {
+		flagsSet++
+	}
+	if current {
+		flagsSet++
+	}
+	if flagsSet > 1 {
+		return "", fmt.Errorf("--last and --current are mutually exclusive")
+	}
+
 	if last {
 		if len(positional) > 0 {
 			return "", fmt.Errorf("--last and a positional session id are mutually exclusive")
 		}
 		return "last", nil
 	}
+	if current {
+		if len(positional) > 0 {
+			return "", fmt.Errorf("--current and a positional session id are mutually exclusive")
+		}
+		return "current", nil
+	}
 	if len(positional) == 0 {
-		return "", fmt.Errorf("specify a session id (prefix is fine) or pass --last")
+		return "", fmt.Errorf("specify a session id (prefix is fine), or pass --last or --current")
 	}
 	if len(positional) > 1 {
 		return "", fmt.Errorf("expected one session id, got %d", len(positional))

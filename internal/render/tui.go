@@ -54,6 +54,9 @@ type SessionListRow struct {
 
 	// ToolCount is the number of tool invocations observed in the session.
 	ToolCount int
+
+	// Active marks sessions that are currently in use (directory-format with a lock file).
+	Active bool
 }
 
 // RenderSessionList writes a human-readable table of recent sessions to w.
@@ -71,17 +74,23 @@ func RenderSessionList(w io.Writer, rows []SessionListRow, opts Options) error {
 		return sortedRows[i].LastModified.After(sortedRows[j].LastModified)
 	})
 
-	fmt.Fprintf(&b, "%-24s  %-19s  %10s  %5s  %s\n", "SESSION", "LAST MODIFIED", "SIZE", "TOOLS", "FIRST PROMPT")
-	fmt.Fprintf(&b, "%-24s  %-19s  %10s  %5s  %s\n", strings.Repeat("-", 24), strings.Repeat("-", 19), strings.Repeat("-", 10), strings.Repeat("-", 5), strings.Repeat("-", 72))
+	fmt.Fprintf(&b, "%-1s %-24s  %-19s  %10s  %5s  %s\n", "", "SESSION", "LAST MODIFIED", "SIZE", "TOOLS", "FIRST PROMPT")
+	fmt.Fprintf(&b, "%-1s %-24s  %-19s  %10s  %5s  %s\n", "", strings.Repeat("-", 24), strings.Repeat("-", 19), strings.Repeat("-", 10), strings.Repeat("-", 5), strings.Repeat("-", 72))
 	for _, row := range sortedRows {
 		lastModified := "n/a"
 		if !row.LastModified.IsZero() {
 			lastModified = row.LastModified.Format("2006-01-02 15:04:05")
 		}
 
+		marker := " "
+		if row.Active {
+			marker = "*"
+		}
+
 		fmt.Fprintf(
 			&b,
-			"%-24s  %-19s  %10s  %5d  %s\n",
+			"%-1s %-24s  %-19s  %10s  %5d  %s\n",
+			marker,
 			truncate(row.SessionID, 24),
 			lastModified,
 			formatBytes(row.SizeBytes),
@@ -90,8 +99,21 @@ func RenderSessionList(w io.Writer, rows []SessionListRow, opts Options) error {
 		)
 	}
 
+	if hasActive(sortedRows) {
+		b.WriteString("\n* = active session (currently in use)\n")
+	}
+
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+func hasActive(rows []SessionListRow) bool {
+	for _, r := range rows {
+		if r.Active {
+			return true
+		}
+	}
+	return false
 }
 
 // RenderTestRuns writes a compact colored table summarizing test runs to w.

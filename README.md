@@ -63,9 +63,12 @@ gh copilot-verify list -n 20      # show the last 20 sessions
 
 ```bash
 gh copilot-verify show --last                 # most recently modified session
+gh copilot-verify show --current              # the live Copilot CLI session you are running in
 gh copilot-verify show 5cc5d1f6               # by id prefix
 gh copilot-verify show 5cc5d1f6 --verbose     # include full command text
 ```
+
+`--current` resolves the active session from the `COPILOT_AGENT_SESSION_ID` environment variable that Copilot CLI sets in every child process — perfect for auditing the **in-progress session** from inside an autopilot run, before the agent has even finished. Active sessions are stored as a directory (`~/.copilot/session-state/<uuid>/events.jsonl`) and are marked with `*` in `list` output.
 
 Example output (real session that the agent claimed was "all tests passed"):
 
@@ -85,6 +88,7 @@ The headline `Summary` line — `1 ok, 6 with errors` — directly contradicts t
 
 ```bash
 gh copilot-verify report --last --out=report.html
+gh copilot-verify report --current --out=report.html
 gh copilot-verify report 5cc5d1f6 --out=report.html --verbose
 ```
 
