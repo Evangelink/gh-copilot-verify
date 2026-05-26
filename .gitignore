@@ -1,0 +1,19 @@
+# Build artifacts
+gh-copilot-verify
+gh-copilot-verify.exe
+*.test
+*.test.exe
+
+# Generated reports (except the golden snapshot used by tests)
+*.html
+!internal/render/testdata/*.html
+
+# Go workspace
+go.work
+go.work.sum
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

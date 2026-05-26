@@ -1,0 +1,15 @@
+# Normalize all text files to LF on checkin
+* text=auto eol=lf
+
+# Force LF for source/test files regardless of platform
+*.go        text eol=lf
+*.md        text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.jsonl     text eol=lf
+*.html      text eol=lf
+
+# Binary
+*.exe       binary
+*.png       binary
+*.jpg       binary

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gh-copilot-verify report</title>
+<style>
+:root { color-scheme: light dark; --ok: #16833a; --error: #b42318; --warning: #b7791f; --info: #087ea4; --muted: #6b7280; --border: #d1d5db; --bg: #f8fafc; --card: #ffffff; --text: #111827; }
+@media (prefers-color-scheme: dark) { :root { --border: #374151; --bg: #111827; --card: #1f2937; --text: #f9fafb; --muted: #9ca3af; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 1rem; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.45; }
+header, main, footer { max-width: 72rem; margin: 0 auto; }
+h1 { margin: 0 0 1rem; font-size: clamp(1.5rem, 4vw, 2.25rem); }
+.meta, .summary { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); margin: 0 0 1rem; }
+.meta div, .summary div, .run { border: 1px solid var(--border); border-radius: .75rem; background: var(--card); padding: .85rem; }
+dt { color: var(--muted); font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }
+dd { margin: .2rem 0 0; overflow-wrap: anywhere; }
+.run { margin: 1rem 0; border-left-width: .4rem; }
+.run-ok { border-left-color: var(--ok); }
+.run-error { border-left-color: var(--error); }
+.run-warning { border-left-color: var(--warning); }
+.run-info { border-left-color: var(--info); }
+.run-head, .chips { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-bottom: .75rem; }
+.index { font-weight: 700; }
+.badge, .chip { border-radius: 999px; padding: .15rem .55rem; font-size: .85rem; font-weight: 700; border: 1px solid currentColor; }
+.runner { color: var(--info); }
+.status-ok, .passed { color: var(--ok); }
+.status-failed, .failed, .error { color: var(--error); }
+.warning { color: var(--warning); }
+.info, .skipped, .total { color: var(--info); }
+.duration, .exit, .muted, footer { color: var(--muted); }
+pre { margin: .75rem 0; padding: .85rem; overflow: auto; border-radius: .5rem; background: rgba(127, 127, 127, .12); }
+code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; }
+.flags { list-style: none; padding: 0; margin: .5rem 0 .75rem; }
+.flags li { margin: .4rem 0; }
+summary { cursor: pointer; overflow-wrap: anywhere; }
+.empty { text-align: center; color: var(--muted); }
+footer { padding: 2rem 0 1rem; font-size: .9rem; }
+</style>
+</head>
+<body>
+<header>
+<h1>gh-copilot-verify report</h1>
+<dl class="meta">
+<div><dt>Session ID</dt><dd>session-123</dd></div>
+<div><dt>Start time</dt><dd>2026-01-02T03:04:05Z</dd></div>
+<div><dt>End time</dt><dd>2026-01-02T03:06:05Z</dd></div>
+<div><dt>Copilot version</dt><dd>1.2.3</dd></div>
+<div><dt>Source JSONL</dt><dd><code>Q:\sessions\session-123.jsonl</code></dd></div>
+</dl>
+</header>
+<section class="summary" aria-label="Summary">
+<div><dt>Total runs</dt><dd>2</dd></div>
+<div><dt>Passed runs</dt><dd><span class="badge status-ok">1</span></dd></div>
+<div><dt>Failed runs</dt><dd><span class="badge status-failed">1</span></dd></div>
+<div><dt>Flags</dt><dd><span class="badge error">1 error</span> <span class="badge warning">1 warning</span> <span class="badge info">1 info</span></dd></div>
+</section>
+<main>
+<article class="run run-info">
+<div class="run-head"><span class="index">#1</span><span class="badge runner">go test</span><span class="badge status-ok">success</span><span class="duration">3s</span><span class="exit">exit code: 0</span></div>
+<div class="chips"><span class="chip passed">12 passed</span><span class="chip failed">0 failed</span><span class="chip skipped">0 skipped</span><span class="chip total">12 total</span></div>
+<pre><code>go test ./internal/render -run TestRenderer</code></pre>
+<ul class="flags"><li><span class="badge info">info</span> <code>OUTPUT_TRUNCATED</code> output was truncated</li></ul>
+<details open><summary>Output (67 bytes, sha256: <code>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</code>)</summary><pre><code>ok  github.com/Evangelink/gh-copilot-verify/internal/render  0.123s</code></pre></details>
+</article><article class="run run-error">
+<div class="run-head"><span class="index">#2</span><span class="badge runner">dotnet test</span><span class="badge status-failed">failure</span><span class="duration">6s</span><span class="exit">exit code: non-zero</span></div>
+<div class="chips"><span class="chip passed">1 passed</span><span class="chip failed">2 failed</span><span class="chip skipped">0 skipped</span><span class="chip total">3 total</span></div>
+<pre><code>dotnet test ./tests --filter Name=&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>
+<ul class="flags"><li><span class="badge error">error</span> <code>EXIT_NON_ZERO</code> test command failed &lt;script&gt;bad()&lt;/script&gt;</li><li><span class="badge warning">warning</span> <code>SLOW_TESTS</code> test command took longer than expected</li></ul>
+<details open><summary>Output (39 bytes, sha256: <code>bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb</code>)</summary><pre><code>failed output &lt;script&gt;alert(1)&lt;/script&gt;</code></pre></details>
+</article>
+</main>
+<footer>Generated by gh-copilot-verify at <generated-at></footer>
+</body>
+</html>
